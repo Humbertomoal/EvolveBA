@@ -46,7 +46,6 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
           console.log("Usuario encontrado:", !!usuario);
           console.log("Activo:", usuario?.activo);
           console.log("Tiene password:", !!usuario?.password);
-          console.log("Password en BD (primeros 10 chars):", usuario?.password?.substring(0, 10));
 
           if (!usuario || !usuario.activo || !usuario.password) {
             console.log("ERROR: Usuario inválido");

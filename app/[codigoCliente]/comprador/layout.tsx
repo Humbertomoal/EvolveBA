@@ -102,16 +102,23 @@ export default async function CompradorLayout({
           label: "Catálogos",
           icon: <IconListDetails className={ICON_CLASSNAME} />,
         },
-        {
-          href: `${basePath}/comprador/configuracion/usuarios`,
-          label: "Usuarios",
-          icon: <IconUser className={ICON_CLASSNAME} />,
-        },
-        {
-          href: `${basePath}/comprador/configuracion/roles`,
-          label: "Roles",
-          icon: <IconShield className={ICON_CLASSNAME} />,
-        },
+        // Usuarios y Roles solo para ADMINISTRADOR: sus acciones exigen admin
+        // (exigirAdminSesion), y ver la opción para que falle al guardar es
+        // peor que no verla. Las páginas también se cierran por su cuenta.
+        ...(usuarioActual?.esAdmin
+          ? [
+              {
+                href: `${basePath}/comprador/configuracion/usuarios`,
+                label: "Usuarios",
+                icon: <IconUser className={ICON_CLASSNAME} />,
+              },
+              {
+                href: `${basePath}/comprador/configuracion/roles`,
+                label: "Roles",
+                icon: <IconShield className={ICON_CLASSNAME} />,
+              },
+            ]
+          : []),
         {
           // TEMPORAL: validar envío de correos vía Microsoft Graph — quitar después.
           href: `${basePath}/comprador/configuracion/prueba-correo`,

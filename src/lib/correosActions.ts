@@ -1,6 +1,6 @@
 "use server";
 
-import { auth } from "@/src/auth";
+import { getCompradorSesionSegura } from "@/src/lib/compradorSessionSegura";
 import {
   renderizarPlantilla,
   type TipoCorreo,
@@ -21,8 +21,10 @@ export async function previsualizarCorreoAction(
   variables: Record<string, string>,
   codigoCliente: string
 ): Promise<{ asunto: string; cuerpo: string; error?: string }> {
-  const session = await auth();
-  if (!session) {
+  // Sesión de COMPRADOR, no "cualquier sesión": todos los modales de correo
+  // viven en el panel del comprador. Devuelve el error en vez de lanzar
+  // porque el modal ya pinta `error` (mismo contrato de antes).
+  if (!(await getCompradorSesionSegura())) {
     return { asunto: "", cuerpo: "", error: "No autorizado" };
   }
 
@@ -72,8 +74,10 @@ export async function enviarCorreoAction({
   variablesBase?: Record<string, string>;
   variablesPorDestinatario?: Record<string, Record<string, string>>;
 }): Promise<ResultadoEnvioCorreo> {
-  const session = await auth();
-  if (!session) {
+  // Destinatario, asunto y cuerpo son libres: con "cualquier sesión", un
+  // proveedor podía mandar lo que quisiera desde la cuenta de la empresa
+  // (phishing con el dominio propio). Solo un comprador.
+  if (!(await getCompradorSesionSegura())) {
     return { exito: false, error: "No autorizado" };
   }
 

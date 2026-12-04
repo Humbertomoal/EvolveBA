@@ -42,6 +42,13 @@ export type SesionComprador = {
   tipoUsuario: string;
   esAdmin: boolean;
   esSupervisor: boolean;
+  /**
+   * Tenant del usuario (Usuario.clienteId). TODAVÍA NO SE APLICA en ninguna
+   * guarda: hoy todo vive en "default". Viaja en la sesión para que, cuando
+   * haya un segundo cliente, filtrar por tenant sea agregar un `where` en cada
+   * acción y no rediseñar las guardas.
+   */
+  clienteId: string;
 };
 
 /**
@@ -61,6 +68,7 @@ export async function getCompradorSesionSegura(): Promise<SesionComprador | null
       id: true,
       activo: true,
       tipoUsuario: true,
+      clienteId: true,
       rol: { select: { esAdmin: true, esSupervisor: true } },
     },
   });
@@ -74,6 +82,7 @@ export async function getCompradorSesionSegura(): Promise<SesionComprador | null
     tipoUsuario: usuario.tipoUsuario,
     esAdmin: Boolean(usuario.rol?.esAdmin),
     esSupervisor: Boolean(usuario.rol?.esSupervisor),
+    clienteId: usuario.clienteId,
   };
 }
 
@@ -90,6 +99,23 @@ export async function exigirCompradorSesion(): Promise<SesionComprador> {
   const sesion = await getCompradorSesionSegura();
   if (!sesion) {
     throw new Error("No autorizado: se requiere una sesión de comprador válida.");
+  }
+  return sesion;
+}
+
+/**
+ * Sesión interna de ADMINISTRADOR (rol.esAdmin), o lanza. Para lo que da o
+ * quita poder: crear y editar usuarios y roles. Un comprador normal o un
+ * supervisor no pasan: quien puede asignar roles puede darse cualquiera.
+ *
+ * Se apoya en getCompradorSesionSegura, así que hereda sus filtros (usuario
+ * activo, tipo interno por allowlist): un proveedor nunca llega a la pregunta
+ * del rol, aunque su Usuario tuviera un rol de admin.
+ */
+export async function exigirAdminSesion(): Promise<SesionComprador> {
+  const sesion = await getCompradorSesionSegura();
+  if (!sesion || !sesion.esAdmin) {
+    throw new Error("No autorizado: se requiere una sesión de administrador.");
   }
   return sesion;
 }

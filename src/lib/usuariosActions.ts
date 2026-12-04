@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import bcrypt from "bcryptjs";
 import { prisma } from "./prisma";
+import { exigirAdminSesion } from "./compradorSessionSegura";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = prisma as any;
@@ -32,20 +34,59 @@ type RolInput = {
   permisos: PermisoInput[];
 };
 
+// ── Contraseñas ────────────────────────────────────────────────────────────────
+
+/** Mismo costo que proveedorAccesoActions y cambiar-password. */
+const COSTO_BCRYPT = 12;
+
+/** Hash bcrypt de la contraseña capturada, o null si viene vacía. */
+async function hashearPassword(password: string | null | undefined): Promise<string | null> {
+  const limpia = password?.trim();
+  return limpia ? bcrypt.hash(limpia, COSTO_BCRYPT) : null;
+}
+
+/**
+ * Qué hacer con la contraseña al EDITAR un usuario. La pantalla dice "dejar
+ * vacío para no cambiar", pero manda `null` cuando el campo queda vacío, y
+ * antes eso BORRABA la contraseña: editarle el nombre o el rol a un usuario
+ * con contraseña lo dejaba sin poder entrar. Ahora:
+ *   - Contraseña nueva → se hashea y se marca primerAcceso (es temporal, igual
+ *     que el restablecimiento de proveedorAccesoActions).
+ *   - Vacía, y el usuario queda con acceso Microsoft → se quita la contraseña
+ *     (lo que ya hacía al pasar a Microsoft).
+ *   - Vacía en cualquier otro caso → no se toca.
+ */
+async function cambioDePassword(
+  datos: Partial<UsuarioInput>
+): Promise<{ password?: string | null; primerAcceso?: boolean }> {
+  const nueva = await hashearPassword(datos.password);
+  if (nueva) return { password: nueva, primerAcceso: true };
+  if (datos.microsoftId?.trim()) return { password: null };
+  return {};
+}
+
 // ── Usuarios ───────────────────────────────────────────────────────────────────
 
 export async function crearUsuarioAction(
   clienteId: string,
   datos: UsuarioInput
 ): Promise<{ ok: boolean; error?: string }> {
+  // Solo un ADMINISTRADOR, en las seis acciones de este archivo: quien crea o
+  // edita usuarios y roles puede darse cualquier poder. Va FUERA del try a
+  // propósito: un rechazo no se disfraza de "error al guardar", se lanza.
+  await exigirAdminSesion();
   try {
     await db.usuario.create({
       data: {
         nombre: datos.nombre.trim(),
         apellido: datos.apellido.trim(),
         email: datos.email.trim().toLowerCase(),
-        // Passwords stored as-is for this MVP — hash with bcrypt before production
-        password: datos.password?.trim() || null,
+        // Hasheada con bcrypt, igual que el resto (proveedorAccesoActions,
+        // cambiar-password). Antes se guardaba en TEXTO PLANO, y como el login
+        // compara con bcrypt, además la cuenta no podía entrar con ella.
+        // primerAcceso queda en su default (true): es temporal y se cambia al
+        // primer ingreso.
+        password: await hashearPassword(datos.password),
         microsoftId: datos.microsoftId?.trim() || null,
         rolId: datos.rolId,
         activo: datos.activo ?? true,
@@ -65,6 +106,7 @@ export async function actualizarUsuarioAction(
   id: string,
   datos: Partial<UsuarioInput>
 ): Promise<{ ok: boolean; error?: string }> {
+  await exigirAdminSesion();
   try {
     await db.usuario.update({
       where: { id },
@@ -72,7 +114,7 @@ export async function actualizarUsuarioAction(
         ...(datos.nombre !== undefined ? { nombre: datos.nombre.trim() } : {}),
         ...(datos.apellido !== undefined ? { apellido: datos.apellido.trim() } : {}),
         ...(datos.email !== undefined ? { email: datos.email.trim().toLowerCase() } : {}),
-        ...(datos.password !== undefined ? { password: datos.password?.trim() || null } : {}),
+        ...(await cambioDePassword(datos)),
         ...(datos.microsoftId !== undefined ? { microsoftId: datos.microsoftId?.trim() || null } : {}),
         ...(datos.rolId !== undefined ? { rolId: datos.rolId } : {}),
         ...(datos.activo !== undefined ? { activo: datos.activo } : {}),
@@ -88,6 +130,7 @@ export async function actualizarUsuarioAction(
 }
 
 export async function toggleActivoUsuarioAction(id: string, activo: boolean): Promise<{ ok: boolean }> {
+  await exigirAdminSesion();
   await db.usuario.update({ where: { id }, data: { activo } });
   revalidatePath("/", "layout");
   return { ok: true };
@@ -99,6 +142,7 @@ export async function crearRolAction(
   clienteId: string,
   datos: RolInput
 ): Promise<{ ok: boolean; error?: string }> {
+  await exigirAdminSesion();
   try {
     const rol = await db.rol.create({
       data: {
@@ -126,6 +170,7 @@ export async function actualizarRolAction(
   id: string,
   datos: RolInput
 ): Promise<{ ok: boolean; error?: string }> {
+  await exigirAdminSesion();
   try {
     await db.rol.update({
       where: { id },
@@ -151,6 +196,7 @@ export async function actualizarRolAction(
 }
 
 export async function eliminarRolAction(id: string): Promise<{ ok: boolean; error?: string }> {
+  await exigirAdminSesion();
   const count: number = await db.usuario.count({ where: { rolId: id } });
   if (count > 0) {
     return {
