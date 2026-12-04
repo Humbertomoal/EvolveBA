@@ -87,8 +87,6 @@ export async function loginAction(
 
   console.log("=== DEBUG LOGIN ===");
   console.log("Email:", email);
-  console.log("Password ingresado:", password);
-  console.log("Hash en BD:", usuario.password?.substring(0, 20));
   const ok = await bcrypt.compare(password, usuario.password);
   console.log("bcrypt resultado:", ok);
   if (!ok) return "Credenciales incorrectas";
