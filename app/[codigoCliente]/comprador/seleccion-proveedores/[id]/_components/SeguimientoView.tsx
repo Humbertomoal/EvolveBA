@@ -467,7 +467,7 @@ export default function SeguimientoView({
     );
     if (!oferta) return;
     setEjecutando(true);
-    await reasignarProveedorAction(
+    const r = await reasignarProveedorAction(
       modalReasignar.id,
       nuevoProveedorId,
       oferta.precioUnitario,
@@ -478,8 +478,11 @@ export default function SeguimientoView({
       basePath
     );
     setModalReasignar(null);
-    router.refresh();
     setEjecutando(false);
+    // Negada (el material ya está en una OC emitida): se dice por qué, mismo
+    // patrón que la edición de una asignación ya validada.
+    if (!r.ok) window.alert(r.error);
+    router.refresh();
   }
 
   function openReasignar(a: AsignacionDetalle) {
