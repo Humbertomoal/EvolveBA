@@ -201,9 +201,9 @@ export default function ResultadoView({
   const [rechazando, setRechazando] = useState<{ id: string; nombre: string } | null>(null);
   const [motivo, setMotivo] = useState("");
   const [procesando, setProcesando] = useState(false);
-  // Confirmación de respuesta final. Es REVERSIBLE: al corregir cualquier
-  // material se vuelve a habilitar para que el comprador reciba un resumen
-  // actualizado en vez de quedarse con el anterior.
+  // Confirmación de respuesta final: solo manda el resumen al comprador. Las
+  // respuestas por material son DEFINITIVAS (el servidor solo acepta responder
+  // lo Pendiente), así que una vez enviado no hay nada que corregir.
   const [enviandoRespuesta, setEnviandoRespuesta] = useState(false);
   const [respuestaEnviada, setRespuestaEnviada] = useState(false);
   const [avisoRespuesta, setAvisoRespuesta] = useState<{
@@ -238,10 +238,12 @@ export default function ResultadoView({
   async function handleConfirmar(asignacionId: string) {
     setConfirmando(asignacionId);
     try {
-      await confirmarAsignacionProveedorAction(asignacionId, licitacion.id, basePath);
-      // Cambió una respuesta: el resumen anterior quedó obsoleto.
-      setRespuestaEnviada(false);
-      setAvisoRespuesta(null);
+      const r = await confirmarAsignacionProveedorAction(asignacionId, licitacion.id, basePath);
+      // Ya tenía respuesta (p. ej. desde otra pestaña): las respuestas son
+      // definitivas, se avisa y se recarga para ver el estado real.
+      setAvisoRespuesta(r.ok ? null : { tipo: "error", texto: r.mensaje });
+      // Llegó una respuesta nueva: el resumen anterior quedó obsoleto.
+      if (r.ok) setRespuestaEnviada(false);
       router.refresh();
     } finally {
       setConfirmando(null);
@@ -279,7 +281,7 @@ export default function ResultadoView({
     if (!rechazando || !motivo.trim()) return;
     setProcesando(true);
     try {
-      await rechazarAsignacionProveedorAction(
+      const r = await rechazarAsignacionProveedorAction(
         rechazando.id,
         motivo.trim(),
         licitacion.id,
@@ -287,8 +289,8 @@ export default function ResultadoView({
       );
       setRechazando(null);
       setMotivo("");
-      setRespuestaEnviada(false);
-      setAvisoRespuesta(null);
+      setAvisoRespuesta(r.ok ? null : { tipo: "error", texto: r.mensaje });
+      if (r.ok) setRespuestaEnviada(false);
       router.refresh();
     } finally {
       setProcesando(false);
@@ -408,12 +410,15 @@ export default function ResultadoView({
             {avisoRespuesta.texto}
           </p>
         )}
-        {respuestaEnviada && (
-          <p className="mt-2 text-xs text-zinc-400">
-            Si corriges algún material, podrás volver a confirmar y se enviará un
-            resumen actualizado.
-          </p>
-        )}
+        {/* Cuándo llega la OC. Antes no se decía (y nacía en el primer
+            "Confirmar" con todo, incluido lo rechazado). El texto anterior
+            prometía poder corregir un material: el portal nunca lo permitió
+            y ahora el servidor tampoco. */}
+        <p className="mt-2 text-xs text-zinc-400">
+          Cada respuesta es definitiva. Tu orden de compra se emite cuando
+          respondas todos tus materiales, solo con los que aceptes, y la verás
+          en Mis Órdenes de Compra.
+        </p>
       </div>
 
       {/* Tabla de materiales */}

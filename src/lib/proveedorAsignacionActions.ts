@@ -44,16 +44,46 @@ async function exigirAsignacionDelProveedor(
   return asignacion;
 }
 
+// ── Solo se responde lo Pendiente ───────────────────────────────────────────
+// Una respuesta es definitiva. El portal solo pinta los botones en lo
+// Pendiente, pero eso no es una validación: el candado vive en el `where`
+// (updateMany con estatusProveedor: "Pendiente"), así que una partida ya
+// confirmada o rechazada no cambia aunque alguien arme la llamada, ni por una
+// pestaña vieja. Sin esto se podía rechazar algo que ya estaba en una OC.
+
+export type ResultadoRespuestaPartida =
+  | { ok: true }
+  | { ok: false; motivo: "ya_respondida"; mensaje: string };
+
+const YA_RESPONDIDA: ResultadoRespuestaPartida = {
+  ok: false,
+  motivo: "ya_respondida",
+  mensaje:
+    "Este material ya tenía respuesta y no se puede cambiar. Recarga la página para ver su estado actual.",
+};
+
+/**
+ * Tras cada respuesta: si era la ÚLTIMA pendiente del proveedor, se le emite
+ * su OC con lo confirmado (crearOrdenesCompraParaLicitacion no emite nada
+ * mientras le quede algo Pendiente). Va en la respuesta y no en "Confirmar
+ * respuesta final" porque ese botón solo manda el resumen y puede no
+ * apretarse nunca. También cuando la última fue un RECHAZO: la OC lleva lo
+ * que confirmó antes.
+ */
+async function emitirOCSiTermino(licitacionId: string, proveedorId: string) {
+  await crearOrdenesCompraParaLicitacion(licitacionId, proveedorId);
+}
+
 export async function confirmarAsignacionProveedorAction(
   asignacionId: string,
   licitacionId: string,
   basePath: string
-) {
+): Promise<ResultadoRespuestaPartida> {
   const { proveedorId, usuarioId } = await exigirProveedorSesion();
   const asignacion = await exigirAsignacionDelProveedor(asignacionId, proveedorId);
 
-  await prisma.asignacionMaterial.update({
-    where: { id: asignacion.id },
+  const { count } = await prisma.asignacionMaterial.updateMany({
+    where: { id: asignacion.id, proveedorId, estatusProveedor: ESTATUS_PENDIENTE },
     data: {
       estatusProveedor: "Confirmado",
       fechaConfirmacion: new Date(),
@@ -62,14 +92,15 @@ export async function confirmarAsignacionProveedorAction(
       respondidoPorUsuarioId: usuarioId,
     },
   });
+  if (count === 0) return YA_RESPONDIDA;
 
-  // Crea la OC si aún no existe para este proveedor + licitación. Con la
-  // licitación de la ASIGNACIÓN y el proveedor de la SESIÓN, nunca del argumento.
-  await crearOrdenesCompraParaLicitacion(asignacion.licitacionId, proveedorId);
+  // Con la licitación de la ASIGNACIÓN y el proveedor de la SESIÓN, nunca del argumento.
+  await emitirOCSiTermino(asignacion.licitacionId, proveedorId);
 
   revalidatePath(`${basePath}/proveedor/licitaciones/${licitacionId}/resultado`);
   revalidatePath(`${basePath}/proveedor/licitaciones`);
   revalidatePath(`${basePath}/proveedor/ordenes`);
+  return { ok: true };
 }
 
 export async function rechazarAsignacionProveedorAction(
@@ -77,12 +108,12 @@ export async function rechazarAsignacionProveedorAction(
   motivo: string,
   licitacionId: string,
   basePath: string
-) {
+): Promise<ResultadoRespuestaPartida> {
   const { proveedorId, usuarioId } = await exigirProveedorSesion();
   const asignacion = await exigirAsignacionDelProveedor(asignacionId, proveedorId);
 
-  await prisma.asignacionMaterial.update({
-    where: { id: asignacion.id },
+  const { count } = await prisma.asignacionMaterial.updateMany({
+    where: { id: asignacion.id, proveedorId, estatusProveedor: ESTATUS_PENDIENTE },
     data: {
       estatusProveedor: "Rechazado",
       motivoRechazo: motivo,
@@ -92,8 +123,14 @@ export async function rechazarAsignacionProveedorAction(
       respondidoPorUsuarioId: usuarioId,
     },
   });
+  if (count === 0) return YA_RESPONDIDA;
+
+  await emitirOCSiTermino(asignacion.licitacionId, proveedorId);
+
   revalidatePath(`${basePath}/proveedor/licitaciones/${licitacionId}/resultado`);
   revalidatePath(`${basePath}/proveedor/licitaciones`);
+  revalidatePath(`${basePath}/proveedor/ordenes`);
+  return { ok: true };
 }
 
 /**

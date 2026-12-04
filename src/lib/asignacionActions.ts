@@ -194,15 +194,22 @@ export async function reasignarProveedorAction(
   tiempoConfirmacionHoras: number,
   licitacionId: string,
   basePath: string
-): Promise<void> {
+): Promise<{ ok: true } | { ok: false; error: string }> {
   await exigirCompradorSesion();
 
   const fechaLimiteConfirmacion = new Date(
     Date.now() + tiempoConfirmacionHoras * 60 * 60 * 1000
   );
 
-  await prisma.asignacionMaterial.update({
-    where: { id: asignacionId },
+  // CANDADO: reasignar le cambia el proveedor a ESTA MISMA fila. Si la fila ya
+  // está en una OC emitida, esa OC se quedaría con un material que su
+  // proveedor ya no surte, en silencio, y el nuevo proveedor nunca podría
+  // recibirlo en la suya (cada asignación entra a UNA sola línea de OC). Hasta
+  // que la reasignación cree una asignación nueva en vez de mutar esta (fase
+  // aparte), se niega. El filtro `lineas: { none: {} }` va en el mismo UPDATE:
+  // no hay hueco entre revisar y escribir.
+  const { count } = await prisma.asignacionMaterial.updateMany({
+    where: { id: asignacionId, lineas: { none: {} } },
     data: {
       proveedorId,
       precioUnitario,
@@ -212,12 +219,32 @@ export async function reasignarProveedorAction(
         : null,
       estatusProveedor: "Pendiente",
       fechaLimiteConfirmacion,
+      // Vuelve a Pendiente con un proveedor que todavía no responde: no puede
+      // quedar NADA de la respuesta del anterior. Ni su fecha de confirmación,
+      // ni la de rechazo (antes se quedaba pegada: un Pendiente con fecha de
+      // rechazo miente en cuanto alguna pantalla lea el campo), ni el motivo,
+      // ni quién respondió.
       fechaConfirmacion: null,
+      fechaRechazo: null,
       motivoRechazo: null,
+      respondidoPorUsuarioId: null,
     },
   });
+  if (count === 0) {
+    const linea = await prisma.ordenCompraLinea.findFirst({
+      where: { asignacionId },
+      select: { ordenCompra: { select: { numero: true } } },
+    });
+    return {
+      ok: false,
+      error: linea
+        ? `No se puede reasignar: este material ya está en la orden de compra ${linea.ordenCompra.numero} del proveedor actual. Reasignarlo dejaría esa OC con un material que su proveedor ya no surte.`
+        : "No se encontró la asignación. Recarga la página.",
+    };
+  }
 
   revalidar(basePath, licitacionId);
+  return { ok: true };
 }
 
 /**
