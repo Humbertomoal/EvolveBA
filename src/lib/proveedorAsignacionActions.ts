@@ -21,22 +21,51 @@ export type ResultadoRespuestaFinal =
   | { ok: true; correosEnviados: number }
   | { ok: false; motivo: "faltan_respuestas" | "sin_asignaciones"; mensaje: string };
 
+// ── Confirmar / rechazar: acciones del PROVEEDOR ────────────────────────────
+// Las llama el portal del proveedor (resultado de la licitación). La guarda es
+// la de proveedor, y la identidad sale de la SESIÓN: el `proveedorId` nunca
+// llega por argumento. La asignación se busca por (id, proveedorId de la
+// sesión), así que una ajena no se encuentra y no se toca. Y la licitación
+// sale de la asignación, no del argumento `licitacionId`, que solo sirve para
+// refrescar la pantalla de la que vino la llamada.
+
+/** La asignación si es de este proveedor; si no, lanza. */
+async function exigirAsignacionDelProveedor(
+  asignacionId: string,
+  proveedorId: string
+): Promise<{ id: string; licitacionId: string }> {
+  const asignacion = await prisma.asignacionMaterial.findFirst({
+    where: { id: asignacionId, proveedorId },
+    select: { id: true, licitacionId: true },
+  });
+  if (!asignacion) {
+    throw new Error("No autorizado: la asignación no es de este proveedor.");
+  }
+  return asignacion;
+}
+
 export async function confirmarAsignacionProveedorAction(
   asignacionId: string,
   licitacionId: string,
   basePath: string
 ) {
-  const updated = await prisma.asignacionMaterial.update({
-    where: { id: asignacionId },
+  const { proveedorId, usuarioId } = await exigirProveedorSesion();
+  const asignacion = await exigirAsignacionDelProveedor(asignacionId, proveedorId);
+
+  await prisma.asignacionMaterial.update({
+    where: { id: asignacion.id },
     data: {
       estatusProveedor: "Confirmado",
       fechaConfirmacion: new Date(),
+      // Quién respondió de verdad: el proveedor, o el admin que lo hizo por
+      // él. El proveedorId de la asignación ya dice a nombre de quién.
+      respondidoPorUsuarioId: usuarioId,
     },
-    select: { proveedorId: true },
   });
 
-  // Create OC if one doesn't exist yet for this proveedor+licitacion
-  await crearOrdenesCompraParaLicitacion(licitacionId, updated.proveedorId);
+  // Crea la OC si aún no existe para este proveedor + licitación. Con la
+  // licitación de la ASIGNACIÓN y el proveedor de la SESIÓN, nunca del argumento.
+  await crearOrdenesCompraParaLicitacion(asignacion.licitacionId, proveedorId);
 
   revalidatePath(`${basePath}/proveedor/licitaciones/${licitacionId}/resultado`);
   revalidatePath(`${basePath}/proveedor/licitaciones`);
@@ -49,14 +78,18 @@ export async function rechazarAsignacionProveedorAction(
   licitacionId: string,
   basePath: string
 ) {
+  const { proveedorId, usuarioId } = await exigirProveedorSesion();
+  const asignacion = await exigirAsignacionDelProveedor(asignacionId, proveedorId);
+
   await prisma.asignacionMaterial.update({
-    where: { id: asignacionId },
+    where: { id: asignacion.id },
     data: {
       estatusProveedor: "Rechazado",
       motivoRechazo: motivo,
       // Constancia del momento del rechazo. Antes solo quedaba `updatedAt`,
       // que cualquier escritura posterior pisa, así que no era reconstruible.
       fechaRechazo: new Date(),
+      respondidoPorUsuarioId: usuarioId,
     },
   });
   revalidatePath(`${basePath}/proveedor/licitaciones/${licitacionId}/resultado`);

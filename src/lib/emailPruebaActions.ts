@@ -1,6 +1,7 @@
 "use server";
 
 import { renderizarPlantilla } from "@/src/lib/plantillasCorreo";
+import { getCompradorSesionSegura } from "@/src/lib/compradorSessionSegura";
 import { convertirTextoAHtml, enviarCorreo, type ResultadoEnvioCorreo } from "@/src/lib/emailService";
 
 /**
@@ -11,6 +12,11 @@ import { convertirTextoAHtml, enviarCorreo, type ResultadoEnvioCorreo } from "@/
 export async function enviarCorreoPruebaAction(
   emailDestino: string
 ): Promise<ResultadoEnvioCorreo> {
+  // No tenía NINGUNA guarda: mandaba un correo a cualquier dirección desde la
+  // cuenta de la empresa. Solo un comprador (Configuración → Prueba de correo).
+  if (!(await getCompradorSesionSegura())) {
+    return { exito: false, error: "No autorizado" };
+  }
   if (!emailDestino || !emailDestino.includes("@")) {
     return { exito: false, error: "Ingresa un correo destino válido" };
   }

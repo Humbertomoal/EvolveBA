@@ -398,6 +398,12 @@ model AsignacionMaterial {
   // sin mirar estatusProveedor. Nulo en los rechazos anteriores a este campo.
   fechaRechazo            DateTime?
   motivoRechazo           String?
+  // Usuario REAL de la sesión que confirmó o rechazó: el del proveedor, o un
+  // admin que respondió por él (ve el portal como ese proveedor, p. ej. cuando
+  // el proveedor confirma por teléfono). Se pisa en cada respuesta, como
+  // fechaConfirmacion/fechaRechazo. Nulo en las respuestas anteriores a la
+  // columna (scripts/sql/asignacion_respondido_por_01_aplicar.sql).
+  respondidoPorUsuarioId  String?
   moneda                  String         @default("MXN")
   createdAt               DateTime       @default(now())
   updatedAt               DateTime       @updatedAt

@@ -4,9 +4,9 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/src/lib/prisma";
 import {
   registrarCambioEstado,
-  getUsuarioIdActual,
   ESTADO_ESPERANDO_DECISION,
 } from "@/src/lib/estadoLog";
+import { exigirCompradorSesion } from "@/src/lib/compradorSessionSegura";
 import {
   esCapturaValida,
   estadoSinCosto,
@@ -94,12 +94,44 @@ async function actualizarFechasRequeridas(fechas: FechaRequeridaManual[]) {
   }
 }
 
+/**
+ * Todas las partidas que llegan (ofertas y fechas) deben ser de ESTA
+ * licitación. Sin esto, el `licitacionId` del argumento solo decidía qué
+ * pantalla refrescar y qué licitación cerrar, mientras que las ofertas se
+ * escribían en las partidas que dijera el cliente, de la licitación que fuera.
+ * Lanza: una partida ajena no la produce la pantalla, alguien armó la llamada.
+ */
+async function exigirPartidasDeLicitacion(
+  licitacionId: string,
+  ofertas: OfertaManual[],
+  fechasRequeridas: FechaRequeridaManual[]
+): Promise<void> {
+  const ids = [
+    ...new Set([
+      ...ofertas.map((o) => o.licitacionItemId),
+      ...fechasRequeridas.map((f) => f.licitacionItemId),
+    ]),
+  ];
+  if (ids.length === 0) return;
+  const propias = await prisma.licitacionItem.count({
+    where: { id: { in: ids }, licitacionId },
+  });
+  if (propias !== ids.length) {
+    throw new Error("No autorizado: hay partidas que no son de esta licitación.");
+  }
+}
+
 export async function guardarAvanceCapturaAction(
   licitacionId: string,
   ofertas: OfertaManual[],
   fechasRequeridas: FechaRequeridaManual[],
   basePath: string
 ): Promise<void> {
+  // La captura manual la hace el COMPRADOR (cotización por teléfono) a nombre
+  // de los proveedores. Sin esta guarda, cualquier sesión —un proveedor—
+  // podía escribir ofertas a nombre de sus competidores.
+  await exigirCompradorSesion();
+  await exigirPartidasDeLicitacion(licitacionId, ofertas, fechasRequeridas);
   await Promise.all([upsertOfertas(ofertas), actualizarFechasRequeridas(fechasRequeridas)]);
   revalidatePath(
     `${basePath}/comprador/licitaciones-proceso/${licitacionId}/captura-manual`
@@ -112,6 +144,9 @@ export async function finalizarCapturaManualAction(
   fechasRequeridas: FechaRequeridaManual[],
   basePath: string
 ): Promise<void> {
+  // Además de escribir ofertas, CIERRA la licitación: misma guarda.
+  const sesion = await exigirCompradorSesion();
+  await exigirPartidasDeLicitacion(licitacionId, ofertas, fechasRequeridas);
   await Promise.all([upsertOfertas(ofertas), actualizarFechasRequeridas(fechasRequeridas)]);
 
   const anterior = await prisma.licitacion.findUnique({
@@ -131,7 +166,8 @@ export async function finalizarCapturaManualAction(
     licitacionId,
     estadoAnterior,
     "Cerrada",
-    await getUsuarioIdActual()
+    // Quién cerró: el usuario de la sesión ya verificada.
+    sesion.usuarioId
   );
 
   revalidatePath(`${basePath}/comprador/licitaciones-proceso`);

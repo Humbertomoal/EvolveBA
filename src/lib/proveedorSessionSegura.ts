@@ -43,6 +43,12 @@ export type SesionProveedor = {
   razonSocial: string;
   /** true si un admin/supervisor está viendo el portal como este proveedor. */
   esImpersonacion: boolean;
+  /**
+   * Usuario REAL de la sesión: el del proveedor, o el del admin/supervisor que
+   * lo está viendo (esImpersonacion). Es el que va a las bitácoras: el
+   * proveedorId dice a nombre de quién, este dice quién lo hizo.
+   */
+  usuarioId: string;
 };
 
 export type IdentidadActual = {
@@ -136,6 +142,7 @@ export async function getProveedorSessionSegura(): Promise<SesionProveedor | nul
       proveedorId: usuario.proveedor.id,
       razonSocial: usuario.proveedor.razonSocial,
       esImpersonacion: false,
+      usuarioId: usuario.id,
     };
   }
 
@@ -156,5 +163,7 @@ export async function getProveedorSessionSegura(): Promise<SesionProveedor | nul
     proveedorId: proveedor.id,
     razonSocial: proveedor.razonSocial,
     esImpersonacion: true,
+    // El del admin/supervisor, NO el del proveedor: quien de verdad respondió.
+    usuarioId: usuario.id,
   };
 }
